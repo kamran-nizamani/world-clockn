@@ -1,0 +1,6 @@
+{
+  "name": "Advanced World Clock Dashboard",
+  "description": "High-precision global time suite featuring interactive day-night shadow sweeps, live meeting overlap optimizer, and server-side Gemini AI travel jet lag coaches.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
