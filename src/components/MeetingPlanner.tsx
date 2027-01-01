@@ -1,99 +1,36 @@
 import React, { useMemo } from "react";
 import { City } from "../types";
 import { getUTCOffset } from "../data/cities";
+import { browserDayStart, browserDaySlots, citySlot, slotContains, previewOffset } from "../lib/meeting-time.mjs";
 import { Calendar, Users, CheckCircle, Info } from "lucide-react";
 
 interface MeetingPlannerProps {
   selectedCities: City[];
   onScrubOffset: (offsetMs: number) => void;
   sliderTimeOffsetMs: number;
+  currentTime: Date;
 }
 
 export default function MeetingPlanner({
   selectedCities,
   onScrubOffset,
-  sliderTimeOffsetMs
+  sliderTimeOffsetMs,
+  currentTime
 }: MeetingPlannerProps) {
-  // Generate hours array (0 to 23)
-  const hoursRange = Array.from({ length: 24 }, (_, i) => i);
-
-  // Base starting date (current local day)
-  const baseTime = useMemo(() => {
-    return new Date();
-  }, []);
-
-  // Compute what category an hour falls into locally
-  const getHourCategory = (localHour: number): "work" | "fair" | "sleep" => {
-    if (localHour >= 9 && localHour < 18) return "work"; // 9 AM - 6 PM
-    if (localHour >= 7 && localHour < 9) return "fair";  // Early birds
-    if (localHour >= 18 && localHour < 22) return "fair"; // Night owls
-    return "sleep"; // Sleeping slots
-  };
-
-  // Helper to parse time and categorise for a given UTC reference offset
-  // Let's compute grid cells for each city at each offset hour (relative to current user's local day or a neutral timeline)
-  const gridData = useMemo(() => {
-    // We want the columns to represent the 24 hours of the current day in the FIRST selected city (or the browser local time).
-    // Let's align columns to the 24 hours of the *local relative time* or the *Prime Meridian (GMT)* to keep a clean reference.
-    // Standard alignment: Column represents UTC hours 0-23 or Local Browser hours 0-23.
-    // Let's align to the browser's local time (0 to 23 of today).
-    
-    return selectedCities.map((city) => {
-      const cityHours = hoursRange.map((localH) => {
-        // Create date object for today at 'localH' hours in browser local timezone
-        const d = new Date(baseTime.getFullYear(), baseTime.getMonth(), baseTime.getDate(), localH, 0, 0);
-        
-        // Convert to target time string
-        const targetStr = d.toLocaleTimeString("en-GB", {
-          timeZone: city.timezone,
-          hour: "numeric",
-          minute: "2-digit",
-          hour12: false
-        });
-        
-        // Get target date day transition
-        const localDayFormatter = new Intl.DateTimeFormat("en-US", {
-          timeZone: city.timezone,
-          day: "numeric"
-        });
-        const currentTargetDay = parseInt(localDayFormatter.format(d));
-        const localCurrentDay = baseTime.getDate(); // Simplistic comparison
-        
-        const targetHour = parseInt(targetStr.split(":")[0]);
-        const cat = getHourCategory(targetHour);
-        
-        // Compute offset required to transition main app slider to this specific column hour
-        // sliderTimeOffsetMs is diff in time between target 'd' relative to current actual exact instant
-        const targetMs = d.getTime() - baseTime.getTime();
-
-        let dayOffset = "Today";
-        if (currentTargetDay > localCurrentDay) {
-          dayOffset = "+1d";
-        } else if (currentTargetDay < localCurrentDay) {
-          dayOffset = "-1d";
-        }
-
-        return {
-          absoluteHour: targetHour,
-          formattedTime: targetStr,
-          category: cat,
-          targetMs,
-          dayOffset
-        };
-      });
-
-      return {
-        city,
-        hours: cityHours
-      };
-    });
-  }, [selectedCities, baseTime, hoursRange]);
+  const dayStart = browserDayStart(currentTime);
+  const slots = useMemo(() => browserDaySlots(new Date(dayStart)), [dayStart]);
+  const columns = { gridTemplateColumns: `repeat(${slots.length}, minmax(0, 1fr))` };
+  const displayedInstant = currentTime.getTime() + sliderTimeOffsetMs;
+  const gridData = useMemo(() => selectedCities.map(city => ({
+    city,
+    hours: slots.map(slot => citySlot(slot, city.timezone, new Date(dayStart)))
+  })), [selectedCities, slots, dayStart]);
 
   // Find optimal overlap hours (where all selected cities have work or fair categories)
   const goldenHours = useMemo(() => {
     if (selectedCities.length === 0) return [];
     
-    const overlapScores = hoursRange.map((colIndex) => {
+    const overlapScores = slots.map((_slot, colIndex) => {
       let workCount = 0;
       let sleepCount = 0;
       let fairCount = 0;
@@ -119,7 +56,7 @@ export default function MeetingPlanner({
     });
 
     return overlapScores;
-  }, [gridData, hoursRange, selectedCities.length]);
+  }, [gridData, slots, selectedCities.length]);
 
   return (
     <div className="w-full rounded-xl bg-[#0C0C0E]/50 p-6 border border-white/5 shadow-2xl backdrop-blur-md">
@@ -131,7 +68,10 @@ export default function MeetingPlanner({
             Chronological Shift & Overlap Optimizer
           </h2>
           <p className="text-[10px] text-[#71717A] uppercase tracking-wider mt-1 font-mono">
-            Identify timezone synchronization gaps. Click on any cell relative to local time columns to schedule.
+            Compare actual hourly instants in your browser calendar day. Click a cell to preview that instant (within the 24-hour dial).
+          </p>
+          <p data-planner-day className="text-[10px] text-[#A1A1AA] mt-1">
+            Browser day: {new Date(dayStart).toLocaleDateString("en-GB", {year:"numeric",month:"long",day:"numeric"})} · {slots.length} slots
           </p>
         </div>
 
@@ -162,22 +102,20 @@ export default function MeetingPlanner({
         <div className="space-y-4">
           {/* Overlap Matrix Horizontal Container */}
           <div className="overflow-x-auto pb-2 scrollbar-none">
-            <div className="min-w-[800px] space-y-[2px]">
+            <div className="space-y-[2px]" style={{minWidth: Math.max(800, 172 + slots.length * 54)}}>
               {/* Columns Header (Hours reference) */}
               <div className="flex items-center h-10 border-b border-white/5 pb-2.5">
                 <div className="w-43 flex-shrink-0 text-[10px] font-serif uppercase tracking-widest text-[#71717A] pl-3">
-                  STATION (UTC REF)
+                  STATION (CURRENT UTC)
                 </div>
-                <div className="flex-1 grid grid-cols-24 gap-px">
-                  {hoursRange.map((h) => (
+                <div className="flex-1 grid gap-px" style={columns}>
+                  {slots.map(slot => (
                     <div
-                      key={h}
+                      key={slot.start}
                       className="text-center font-mono text-[10px] font-bold text-[#A1A1AA] flex flex-col items-center justify-center"
                     >
-                      <span className="block">{String(h).padStart(2, '0')}</span>
-                      <span className="text-[8px] text-[#52525B] font-medium block leading-none mt-0.5">
-                        {h === 12 ? 'PM' : h === 0 ? 'AM' : 'h'}
-                      </span>
+                      <span className="block">{slot.label}</span>
+                      <span className="text-[8px] text-[#A1A1AA] font-medium block leading-none mt-0.5">{slot.offset}</span>
                     </div>
                   ))}
                 </div>
@@ -202,7 +140,7 @@ export default function MeetingPlanner({
                     </div>
 
                     {/* Hourly Blocks */}
-                    <div className="flex-1 grid grid-cols-24 gap-px h-full py-0.5">
+                    <div className="flex-1 grid gap-px h-full py-0.5" style={columns}>
                       {row.hours.map((cell, idx) => {
                         let cellBg = "bg-[#09090B]/80 border-white/5 text-[#52525B]";
                         if (cell.category === "work") {
@@ -211,25 +149,25 @@ export default function MeetingPlanner({
                           cellBg = "bg-[#D4AF37]/10 border-[#D4AF37]/25 text-[#D4AF37]";
                         }
                         
-                        // Check if current cell hour matches this city's current active display hour
-                        const nowInCity = new Date(baseTime.getTime() + sliderTimeOffsetMs);
-                        const cityHourNow = parseInt(nowInCity.toLocaleTimeString("en-GB", {
-                          timeZone: row.city.timezone,
-                          hour: "numeric",
-                          hour12: false
-                        }));
-                        const isCurrentCityHour = cell.absoluteHour === cityHourNow;
+                        const slot = slots[idx];
+                        const isCurrentCityHour = slotContains(slot, displayedInstant);
+                        const unavailable = previewOffset(slot, currentTime) === null;
 
                         return (
                           <button
-                            key={idx}
-                            onClick={() => onScrubOffset(cell.targetMs)}
+                            key={slot.start}
+                            disabled={unavailable}
+                            aria-label={`${row.city.name} ${cell.formattedTime} ${cell.dayOffset}; browser ${slot.label} ${slot.offset}${unavailable ? " (outside preview range)" : ""}`}
+                            onClick={() => {
+                              const offset = previewOffset(slot, new Date());
+                              if(offset !== null) onScrubOffset(offset);
+                            }}
                             className={`flex flex-col items-center justify-center text-[10px] font-mono rounded border transition-all duration-150 cursor-pointer h-full relative group/cell
-                              ${cellBg}
+                              ${cellBg} disabled:opacity-40 disabled:cursor-not-allowed
                               ${isCurrentCityHour ? "ring-2 ring-[#D4AF37] z-10 font-bold scale-[1.03]" : "hover:brightness-125 hover:scale-105"}
                             `}
                           >
-                            <span>{cell.absoluteHour}</span>
+                            <span>{cell.formattedTime}</span>
                             {cell.dayOffset !== "Today" && (
                               <span className="text-[7px] text-[#A1A1AA] leading-none -mt-0.5 font-sans font-bold">{cell.dayOffset}</span>
                             )}
@@ -238,7 +176,7 @@ export default function MeetingPlanner({
                             <div className="absolute bottom-full left-1/2 -translate-x-1/2 bg-[#0C0C0E] border border-white/5 text-[#FAFAFA] rounded-md p-2.5 text-[9px] font-sans pointer-events-none opacity-0 group-hover/cell:opacity-100 transition-opacity duration-150 shadow-2xl whitespace-nowrap z-50 mb-1 leading-normal">
                               <span className="font-serif font-medium block border-b border-white/5 pb-1 mb-1">{row.city.name} Hour</span>
                               <span className="block text-[#A1A1AA]">Local Station Time: <span className="text-[#D4AF37] font-mono font-bold">{cell.formattedTime}</span></span>
-                              <span className="text-[#71717A] block font-mono">Corresponds to Browser Column {idx}:00</span>
+                              <span className="text-[#71717A] block font-mono">Browser time: {slot.label} {slot.offset}</span>
                             </div>
                           </button>
                         );
@@ -253,7 +191,7 @@ export default function MeetingPlanner({
                 <div className="w-43 flex-shrink-0 text-[10px] font-serif uppercase tracking-widest text-[#71717A] pl-3">
                   OVERLAP INTEGRITY
                 </div>
-                <div className="flex-1 grid grid-cols-24 gap-px h-full">
+                <div className="flex-1 grid gap-px h-full" style={columns}>
                   {goldenHours.map((col, idx) => (
                     <div
                       key={idx}
@@ -286,7 +224,7 @@ export default function MeetingPlanner({
             
             <div className="flex items-center gap-2">
               <span className="text-[10px] text-[#71717A] uppercase tracking-wider font-mono">
-                Action: Click stellar hours marked with <span className="text-[#D4AF37] font-bold">★</span> to auto-schedule.
+                Action: Preview slots marked with <span className="text-[#D4AF37] font-bold">★</span> by clicking a city cell.
               </span>
             </div>
           </div>
