@@ -278,7 +278,7 @@ export default function App() {
                   <span className="font-bold text-[#D4AF37] uppercase">
                     {sliderOffsetMin === 0 
                       ? "Synchronous Realtime" 
-                      : `${sliderOffsetMin > 0 ? "+" : ""}${Math.round(sliderOffsetMin / 60)}h ${Math.abs(sliderOffsetMin) % 60}m shift`
+                      : `${sliderOffsetMin > 0 ? "+" : "-"}${Math.floor(Math.abs(sliderOffsetMin) / 60)}h ${Math.abs(sliderOffsetMin) % 60}m shift`
                     }
                   </span>
                 </div>
@@ -430,6 +430,7 @@ export default function App() {
               selectedCities={selectedCities}
               onScrubOffset={handleScrubFromMeetingPlanner}
               sliderTimeOffsetMs={sliderTimeOffsetMs}
+              currentTime={currentTime}
             />
           )}
 
